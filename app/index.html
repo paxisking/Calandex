@@ -1,0 +1,279 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Calandex</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Calandex">
+<meta name="theme-color" content="#f7f4ed">
+<style>
+:root{--bg:#f7f4ed;--card:#fff;--ink:#1f2a2a;--muted:#6b7777;--accent:#176b64;--on:#fff}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 -apple-system,system-ui,sans-serif}
+main{max-width:620px;margin:0 auto;padding:calc(8px + env(safe-area-inset-top)) 12px calc(32px + env(safe-area-inset-bottom))}
+button,input,select,textarea{font:inherit;color:inherit}
+button{border:0;border-radius:50px;padding:11px 16px;font-weight:700;cursor:pointer;background:var(--card);box-shadow:0 1px 4px #0002;min-height:44px}
+button.go{background:var(--accent);color:var(--on)}
+button.plain{background:var(--bg);color:var(--accent);box-shadow:none}
+button.red{background:var(--card);color:#c0392b}
+.head{background:var(--accent);color:var(--on);border-radius:30px;padding:14px}
+.head h1{margin:0 0 10px;font-size:24px}
+.head small{letter-spacing:.08em}
+.row{display:flex;gap:8px;align-items:center}
+.row>.grow{flex:1;min-width:0}
+.tabs{background:#0003;border-radius:50px;padding:4px;margin-top:8px}
+.tabs button,.tools button{flex:1;background:transparent;color:var(--on);box-shadow:none}
+.tools button{background:#ffffff2b;font-size:14px}
+.tabs button.on{background:var(--card);color:var(--accent)}
+.chips{display:flex;gap:8px;overflow-x:auto;padding:10px 2px}
+.chips button{white-space:nowrap;flex:none}
+.card{background:var(--card);border-radius:24px;padding:12px 16px;margin-top:8px;box-shadow:0 1px 4px #0001;overflow-wrap:anywhere}
+.tap{cursor:pointer}
+.muted{color:var(--muted);font-size:14px}
+h2{font-size:18px;margin:20px 0 0}
+.grid{display:grid;grid-template-columns:repeat(7,1fr);text-align:center}
+.grid div{font-size:12px;color:var(--muted)}
+.grid button{background:none;box-shadow:none;padding:4px 0;font-weight:400;height:46px;border-radius:23px;line-height:1.1}
+.grid button i{display:block;font-style:normal;font-size:8px;height:10px}
+.grid button.today{color:var(--accent);font-weight:800}
+.grid button.picked{background:var(--accent);color:var(--on)}
+.dot{display:inline-block;border-radius:50px;padding:1px 9px;margin:4px 4px 0 0;color:#fff;font-size:12px;font-weight:700}
+.tick{width:34px;height:34px;min-height:34px;padding:0;flex:none;border:2px solid var(--muted);background:none;box-shadow:none}
+.tick.done{background:var(--accent);border-color:var(--accent);color:var(--on)}
+.done-text{text-decoration:line-through;color:var(--muted)}
+dialog{border:0;border-radius:28px;background:var(--card);color:var(--ink);width:min(92vw,460px);padding:18px;max-height:86vh}
+dialog::backdrop{background:#0007}
+dialog label{display:block;margin-top:10px;font-size:13px;color:var(--muted)}
+dialog input,dialog select,dialog textarea{width:100%;background:var(--bg);border:0;border-radius:18px;padding:11px 14px;margin-top:3px;min-height:44px;color:var(--ink)}
+dialog input[type=checkbox]{width:22px;min-height:22px;vertical-align:middle;margin-right:8px}
+.who{display:flex;flex-wrap:wrap;gap:8px;margin-top:4px}
+.who button{background:var(--bg);box-shadow:none}
+.who button.on{background:var(--accent);color:var(--on)}
+.actions{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;margin-top:16px}
+.warn{color:#c0392b}
+</style>
+</head>
+<body>
+<main id="page"></main>
+<dialog id="box"></dialog>
+<script>
+'use strict';
+const THEMES=[['Classic teal','#f7f4ed','#ffffff','#1f2a2a','#6b7777','#176b64','#ffffff'],['Ocean blue','#eef5fb','#ffffff','#14263a','#5d7085','#1b64b0','#ffffff'],['Rose','#fdf1f4','#ffffff','#3a1c27','#85636d','#b83b66','#ffffff'],['Forest','#f1f6ee','#ffffff','#1d2b1a','#64735f','#39703a','#ffffff'],['Sunset','#fff4ea','#ffffff','#38220f','#82695a','#b8500f','#ffffff'],['Lavender','#f5f2fc','#ffffff','#241d38','#6c6584','#6448a8','#ffffff'],['Dark','#121416','#1e2226','#f1f3f4','#9aa4ab','#5fd0c0','#08201d']];
+const DOTS=['#e07a3f','#7a5cc7','#2f7fd1','#d1495b','#4c9a2a','#b8860b','#00838f'];
+const REPEATS=['Does not repeat','Every day','Every week','Every month','Every year'];
+const KEY='calandex-web';
+
+// ---------- saved data ----------
+const blank=()=>({names:[],events:[],chores:[],theme:0});
+let saveFailed=false;
+function tidy(d){
+  if(!d||!Array.isArray(d.names)||!Array.isArray(d.events)||!Array.isArray(d.chores))return null;
+  const str=v=>typeof v==='string'?v:'';
+  const who=v=>Array.isArray(v)?v.filter(n=>typeof n==='string'):[];
+  const date=v=>/^\d{4}-\d\d-\d\d$/.test(v)?v:'';
+  return {theme:THEMES[d.theme]?d.theme:0,names:d.names.filter(n=>typeof n==='string'),
+    events:d.events.filter(e=>e&&date(e.date)).map(e=>({id:str(e.id)||newId(),title:str(e.title),date:e.date,allDay:!!e.allDay,start:str(e.start),end:str(e.end),repeat:REPEATS[e.repeat]?e.repeat:0,who:who(e.who),place:str(e.place),notes:str(e.notes)})),
+    chores:d.chores.filter(c=>c).map(c=>({id:str(c.id)||newId(),title:str(c.title),day:date(c.day),who:who(c.who),done:!!c.done}))};
+}
+function load(){try{return tidy(JSON.parse(localStorage.getItem(KEY)))||blank()}catch(e){return blank()}}
+function save(){try{localStorage.setItem(KEY,JSON.stringify(data));saveFailed=false}catch(e){saveFailed=true}render()}
+function newId(){return Date.now().toString(36)+Math.random().toString(36).slice(2,8)}
+let data=load();
+
+// ---------- dates (plain calendar days, so time zones can't move them) ----------
+const iso=(y,m,d)=>new Date(Date.UTC(y,m,d)).toISOString().slice(0,10);
+const todayIso=()=>{const n=new Date();return iso(n.getFullYear(),n.getMonth(),n.getDate())};
+const parts=s=>s.split('-').map(Number);
+const at=s=>{const[y,m,d]=parts(s);return new Date(Date.UTC(y,m-1,d))};
+const add=(s,n)=>{const[y,m,d]=parts(s);return iso(y,m-1,d+n)};
+const nice=s=>at(s).toLocaleDateString(undefined,{weekday:'short',month:'short',day:'numeric',timeZone:'UTC'});
+const clock=t=>{if(!t)return'';const[h,m]=t.split(':').map(Number);return((h+11)%12+1)+':'+String(m).padStart(2,'0')+(h<12?' AM':' PM')};
+const when=e=>e.allDay?'All day':clock(e.start)+(e.end?' - '+clock(e.end):'');
+function occurs(e,day){
+  if(day<e.date)return false;
+  if(e.repeat===0)return day===e.date;
+  if(e.repeat===1)return true;
+  if(e.repeat===2)return at(day).getUTCDay()===at(e.date).getUTCDay();
+  if(e.repeat===3)return day.slice(8)===e.date.slice(8);
+  return day.slice(5)===e.date.slice(5);
+}
+
+let picked=todayIso(),month=picked.slice(0,7),tab=0,filter='';
+const shown=x=>!filter||x.who.length===0||x.who.includes(filter);
+const onDay=day=>data.events.filter(e=>occurs(e,day)&&shown(e)).sort((a,b)=>(a.allDay?'':a.start).localeCompare(b.allDay?'':b.start));
+const colour=n=>DOTS[Math.max(0,data.names.indexOf(n))%DOTS.length];
+
+// ---------- building the page (text is always added as text, never as HTML) ----------
+function el(tag,props,...kids){
+  const n=document.createElement(tag);
+  for(const[k,v]of Object.entries(props||{})){if(k.startsWith('on'))n[k]=v;else if(k==='class')n.className=v;else n.setAttribute(k,v)}
+  n.append(...kids.flat().filter(k=>k!==null&&k!==undefined&&k!==false));
+  return n;
+}
+const btn=(label,fn,cls)=>el('button',{type:'button',class:cls||'',onclick:fn},label);
+const bubbles=who=>el('div',{},(who.length?who:['Everyone']).map(n=>{const s=el('span',{class:'dot'},n);s.style.background=n==='Everyone'?'#7b8a8a':colour(n);return s}));
+
+function paint(){
+  const t=THEMES[data.theme];
+  ['bg','card','ink','muted','accent','on'].forEach((k,i)=>document.documentElement.style.setProperty('--'+k,t[i+1]));
+  document.querySelector('meta[name=theme-color]').content=t[1];
+}
+
+function eventCard(e,prefix){
+  return el('div',{class:'card tap',role:'button',tabindex:'0',onclick:()=>editEvent(e),onkeydown:k=>{if(k.key==='Enter')editEvent(e)}},
+    el('b',{},e.title||'(No title)'),
+    el('div',{class:'muted'},(prefix||'')+when(e)+(e.repeat?'  •  '+REPEATS[e.repeat]:'')),
+    bubbles(e.who),
+    e.place&&el('div',{class:'muted'},e.place),
+    e.notes&&el('div',{class:'muted'},e.notes));
+}
+
+function calendar(page){
+  const[y,m]=month.split('-').map(Number);
+  const shift=n=>{month=iso(y,m-1+n,1).slice(0,7);picked=month===todayIso().slice(0,7)?todayIso():month+'-01';render()};
+  const grid=el('div',{class:'grid'},'Sun Mon Tue Wed Thu Fri Sat'.split(' ').map(d=>el('div',{},d)));
+  for(let i=at(month+'-01').getUTCDay();i>0;i--)grid.append(el('div'));
+  const days=new Date(Date.UTC(y,m,0)).getUTCDate();
+  for(let d=1;d<=days;d++){
+    const day=iso(y,m-1,d),n=onDay(day).length;
+    const b=btn(String(d),()=>{picked=day;render()},(day===picked?'picked':day===todayIso()?'today':''));
+    b.setAttribute('aria-label',nice(day)+', '+n+' events');
+    b.append(el('i',{},'●'.repeat(Math.min(n,3))));
+    grid.append(b);
+  }
+  page.append(el('div',{class:'card'},
+    el('div',{class:'row'},btn('‹',()=>shift(-1),'plain'),el('b',{class:'grow',style:'text-align:center'},at(month+'-01').toLocaleDateString(undefined,{month:'long',year:'numeric',timeZone:'UTC'})),btn('›',()=>shift(1),'plain')),
+    grid));
+  page.append(el('div',{class:'row',style:'margin-top:12px'},el('button',{type:'button',class:'go grow',onclick:()=>editEvent(null)},'+ Add event'),btn('Today',()=>{picked=todayIso();month=picked.slice(0,7);render()})));
+  page.append(el('h2',{},nice(picked)));
+  const list=onDay(picked);
+  page.append(...(list.length?list.map(e=>eventCard(e)):[el('p',{class:'muted'},'Nothing planned. Enjoy the day!')]));
+  page.append(el('h2',{},'Coming up (next 7 days)'));
+  let count=0;
+  for(let i=1;i<=7;i++){const day=add(todayIso(),i);for(const e of onDay(day)){page.append(eventCard(e,nice(day)+'  •  '));count++}}
+  if(!count)page.append(el('p',{class:'muted'},'Nothing in the next 7 days.'));
+}
+
+function chores(page){
+  page.append(el('button',{type:'button',class:'go',style:'width:100%',onclick:()=>editChore(null)},'+ Add chore'));
+  const list=data.chores.filter(shown).sort((a,b)=>a.done-b.done||(a.day||'9').localeCompare(b.day||'9'));
+  if(!list.length)page.append(el('p',{class:'muted'},'No chores yet.'));
+  for(const c of list){
+    const tick=btn(c.done?'✓':'',()=>{c.done=!c.done;save()},'tick'+(c.done?' done':''));
+    tick.setAttribute('aria-label',(c.done?'Uncheck ':'Check off ')+c.title);
+    const late=c.day&&!c.done&&c.day<todayIso();
+    page.append(el('div',{class:'card row'},tick,
+      el('div',{class:'grow tap',onclick:()=>editChore(c)},
+        el('b',{class:c.done?'done-text':''},c.title),
+        c.day&&el('div',{class:late?'warn':'muted'},nice(c.day)+(late?' (overdue)':'')),
+        bubbles(c.who))));
+  }
+  if(list.some(c=>c.done))page.append(el('p',{},btn('Clear finished',()=>{data.chores=data.chores.filter(c=>!(c.done&&shown(c)));save()},'plain')));
+}
+
+function render(){
+  paint();
+  const page=document.getElementById('page');
+  const open=data.chores.filter(c=>!c.done&&shown(c)).length;
+  const tabBtn=(label,i)=>btn(label,()=>{tab=i;render()},tab===i?'on':'');
+  page.replaceChildren(
+    el('div',{class:'head'},el('small',{},'HOME CALENDAR'),el('h1',{},'Together, today.'),
+      el('div',{class:'row tools'},btn('🎨 Theme',themes),btn('💾 Backup',backup)),
+      el('div',{class:'row tabs'},tabBtn('📅  Calendar',0),tabBtn('✅  Tasks'+(open?'  '+open:''),1))),
+    el('div',{class:'chips'},[['','Everyone'],...data.names.map(n=>[n,'● '+n])].map(([v,l])=>btn(l,()=>{filter=v;render()},filter===v?'go':'')),btn('✎ Edit family',family)));
+  if(saveFailed)page.append(el('div',{class:'card warn'},'This browser is not saving. Turn off Private Browsing, or your changes will be lost when you close the page.'));
+  tab?chores(page):calendar(page);
+}
+
+// ---------- dialogs ----------
+const box=document.getElementById('box');
+function show(title,...kids){box.replaceChildren(el('h2',{style:'margin:0'},title),...kids.flat());if(!box.open)box.showModal()}
+const actions=(...b)=>el('div',{class:'actions'},...b);
+const field=(label,input)=>el('label',{},label,input);
+const input=(type,value,extra)=>{const i=el(extra&&extra.area?'textarea':'input',extra&&extra.area?{}:{type});i.value=value||'';return i};
+
+function whoPicker(chosen){
+  const set=new Set(chosen.filter(n=>data.names.includes(n)));
+  const row=el('div',{class:'who'});
+  const draw=()=>row.replaceChildren(btn('Everyone',()=>{set.clear();draw()},set.size?'':'on'),...data.names.map(n=>btn(n,()=>{set.has(n)?set.delete(n):set.add(n);draw()},set.has(n)?'on':'')));
+  draw();
+  return{node:el('label',{},'Who'),row,value:()=>data.names.filter(n=>set.has(n))};
+}
+
+function editEvent(old){
+  const e=old||{title:'',date:picked,allDay:false,start:'09:00',end:'10:00',repeat:0,who:filter?[filter]:[],place:'',notes:''};
+  const title=input('text',e.title),date=input('date',e.date),start=input('time',e.start),end=input('time',e.end),place=input('text',e.place),notes=input('',e.notes,{area:true});
+  const all=el('input',{type:'checkbox'});all.checked=e.allDay;
+  const rep=el('select',{},REPEATS.map((r,i)=>el('option',{value:i},r)));rep.value=e.repeat;
+  const times=el('div',{class:'row'},el('div',{class:'grow'},field('Starts',start)),el('div',{class:'grow'},field('Ends',end)));
+  const sync=()=>times.style.display=all.checked?'none':'';all.onchange=sync;sync();
+  const who=whoPicker(e.who),error=el('p',{class:'warn'});
+  const done=()=>{
+    if(!date.value){error.textContent='Choose a date.';return}
+    if(!all.checked&&!start.value){error.textContent='Choose a start time, or tick All day.';return}
+    if(!all.checked&&end.value&&end.value<=start.value){error.textContent='The end time needs to be after the start.';return}
+    const next={id:old?old.id:newId(),title:title.value.trim()||'Event',date:date.value,allDay:all.checked,start:start.value,end:end.value,repeat:Number(rep.value),who:who.value(),place:place.value.trim(),notes:notes.value.trim()};
+    if(old)data.events[data.events.indexOf(old)]=next;else data.events.push(next);
+    picked=next.date;month=picked.slice(0,7);box.close();save();
+  };
+  const remove=()=>{if(confirm('Delete "'+old.title+'"?'+(old.repeat?' Every repeat of it will be deleted.':''))){data.events=data.events.filter(x=>x!==old);box.close();save()}};
+  show(old?'Edit event':'New event',field('What is happening?',title),field('Date',date),el('label',{},all,'All day'),times,field('Repeat',rep),who.node,who.row,field('Location (optional)',place),field('Notes (optional)',notes),error,
+    actions(old&&btn('Delete',remove,'red'),btn('Cancel',()=>box.close()),btn('Save',done,'go')));
+}
+
+function editChore(old){
+  const c=old||{title:'',day:'',who:filter?[filter]:[],done:false};
+  const title=input('text',c.title),day=input('date',c.day),who=whoPicker(c.who),error=el('p',{class:'warn'});
+  const done=()=>{
+    if(!title.value.trim()){error.textContent='Give the chore a name.';return}
+    const next={id:old?old.id:newId(),title:title.value.trim(),day:day.value,who:who.value(),done:c.done};
+    if(old)data.chores[data.chores.indexOf(old)]=next;else data.chores.push(next);
+    box.close();save();
+  };
+  const remove=()=>{if(confirm('Delete "'+old.title+'"?')){data.chores=data.chores.filter(x=>x!==old);box.close();save()}};
+  show(old?'Edit chore':'New chore',field('Chore',title),field('Day (optional)',day),who.node,who.row,error,
+    actions(old&&btn('Delete',remove,'red'),btn('Cancel',()=>box.close()),btn('Save',done,'go')));
+}
+
+function family(){
+  const clean=n=>(n||'').replace(/,/g,' ').trim().slice(0,30);
+  const free=(n,old)=>{if(n!==old&&(data.names.includes(n)||n.toLowerCase()==='everyone')){alert('That name is already used.');return false}return true};
+  const swap=(from,to)=>{for(const x of[...data.events,...data.chores])x.who=x.who.map(n=>n===from?to:n).filter(Boolean);if(filter===from)filter=to};
+  const name=input('text','');
+  const addOne=()=>{const n=clean(name.value);if(n&&free(n)){data.names.push(n);save();family()}};
+  show('Family',
+    data.names.map(n=>el('div',{class:'row',style:'margin-top:8px'},el('b',{class:'grow'},n),
+      btn('Rename',()=>{const to=clean(prompt('New name',n));if(to&&to!==n&&free(to,n)){data.names[data.names.indexOf(n)]=to;swap(n,to);save();family()}}),
+      btn('Remove',()=>{if(confirm('Remove '+n+'? Anything that was only theirs goes to Everyone.')){data.names=data.names.filter(x=>x!==n);swap(n,'');save();family()}},'red'))),
+    field('Add a family member',name),actions(btn('Add',addOne,'go'),btn('Done',()=>box.close())));
+}
+
+function themes(){
+  show('Theme',THEMES.map((t,i)=>el('p',{},el('button',{type:'button',class:data.theme===i?'go':'plain',style:'width:100%',onclick:()=>{data.theme=i;box.close();save()}},t[0]))),actions(btn('Cancel',()=>box.close())));
+}
+
+function backup(){
+  const file=el('input',{type:'file',accept:'.json,application/json'});
+  file.onchange=async()=>{
+    let got=null;
+    try{got=tidy(JSON.parse(await file.files[0].text()))}catch(e){}
+    if(!got){alert('That is not a Calandex backup.');return}
+    if(!confirm('Replace everything here with the backup ('+got.events.length+' events, '+got.chores.length+' chores)?'))return;
+    data=got;filter='';box.close();save();
+  };
+  const download=()=>{const a=el('a',{href:URL.createObjectURL(new Blob([JSON.stringify(data)],{type:'application/json'})),download:'calandex-backup-'+todayIso()+'.json'});a.click()};
+  show('Backup',el('p',{class:'muted'},'Your calendar is stored only in this browser on this device. Save a backup now and then.'),
+    el('p',{},btn('Save a backup file',download,'go')),field('Restore from a backup file',file),actions(btn('Done',()=>box.close())));
+}
+
+render();
+// redraw when the day changes while the app was in the background
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!box.open){data=load();render()}});
+if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+if(navigator.storage&&navigator.storage.persist)navigator.storage.persist().catch(()=>{});
+</script>
+</body>
+</html>
