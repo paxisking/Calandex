@@ -59,6 +59,8 @@ dialog input[type=checkbox]{width:22px;min-height:22px;vertical-align:middle;mar
 <body>
 <main id="page"></main>
 <dialog id="box"></dialog>
+<script src="https://accounts.google.com/gsi/client" async></script>
+<script src="sync.js"></script>
 <script>
 'use strict';
 const THEMES=[['Classic teal','#f7f4ed','#ffffff','#1f2a2a','#6b7777','#176b64','#ffffff'],['Ocean blue','#eef5fb','#ffffff','#14263a','#5d7085','#1b64b0','#ffffff'],['Rose','#fdf1f4','#ffffff','#3a1c27','#85636d','#b83b66','#ffffff'],['Forest','#f1f6ee','#ffffff','#1d2b1a','#64735f','#39703a','#ffffff'],['Sunset','#fff4ea','#ffffff','#38220f','#82695a','#b8500f','#ffffff'],['Lavender','#f5f2fc','#ffffff','#241d38','#6c6584','#6448a8','#ffffff'],['Dark','#121416','#1e2226','#f1f3f4','#9aa4ab','#5fd0c0','#08201d']];
@@ -67,20 +69,28 @@ const REPEATS=['Does not repeat','Every day','Every week','Every month','Every y
 const KEY='calandex-web';
 
 // ---------- saved data ----------
-const blank=()=>({names:[],events:[],chores:[],theme:0});
+const newGoogle=()=>({on:false,account:'',calendar:'',calendars:[]});
+const blank=()=>({names:[],events:[],chores:[],theme:0,google:newGoogle(),gone:[],goneTasks:[]});
 let saveFailed=false;
 function tidy(d){
   if(!d||!Array.isArray(d.names)||!Array.isArray(d.events)||!Array.isArray(d.chores))return null;
   const str=v=>typeof v==='string'?v:'';
   const who=v=>Array.isArray(v)?v.filter(n=>typeof n==='string'):[];
   const date=v=>/^\d{4}-\d\d-\d\d$/.test(v)?v:'';
-  return {theme:THEMES[d.theme]?d.theme:0,names:d.names.filter(n=>typeof n==='string'),
-    events:d.events.filter(e=>e&&date(e.date)).map(e=>({id:str(e.id)||newId(),title:str(e.title),date:e.date,allDay:!!e.allDay,start:str(e.start),end:str(e.end),repeat:REPEATS[e.repeat]?e.repeat:0,who:who(e.who),place:str(e.place),notes:str(e.notes)})),
-    chores:d.chores.filter(c=>c).map(c=>({id:str(c.id)||newId(),title:str(c.title),day:date(c.day),who:who(c.who),done:!!c.done}))};
+  const list=v=>Array.isArray(v)?v.filter(x=>typeof x==='string'):[];
+  const link=(x,o)=>Object.assign(o,{gid:str(x.gid),dirty:!!x.dirty,rev:Number(x.rev)||0});
+  return {google:Object.assign(newGoogle(),d.google),gone:list(d.gone),goneTasks:list(d.goneTasks),theme:THEMES[d.theme]?d.theme:0,names:d.names.filter(n=>typeof n==='string'),
+    events:d.events.filter(e=>e&&date(e.date)).map(e=>link(e,{etag:str(e.etag),series:str(e.series),last:date(e.last),id:str(e.id)||newId(),title:str(e.title),date:e.date,allDay:!!e.allDay,start:str(e.start),end:str(e.end),repeat:REPEATS[e.repeat]?e.repeat:0,who:who(e.who),place:str(e.place),notes:str(e.notes)})),
+    chores:d.chores.filter(c=>c).map(c=>link(c,{id:str(c.id)||newId(),title:str(c.title),day:date(c.day),who:who(c.who),done:!!c.done,cleared:!!c.cleared}))};
 }
 function load(){try{return tidy(JSON.parse(localStorage.getItem(KEY)))||blank()}catch(e){return blank()}}
-function save(){try{localStorage.setItem(KEY,JSON.stringify(data));saveFailed=false}catch(e){saveFailed=true}render()}
-function newId(){return Date.now().toString(36)+Math.random().toString(36).slice(2,8)}
+function persist(){try{localStorage.setItem(KEY,JSON.stringify(data));saveFailed=false}catch(e){saveFailed=true}}
+function save(){persist();render()}
+// a change made by the person: save it, then send it
+function commit(){save();if(data.google.on&&token())sync()}
+const changed=x=>{x.dirty=true;x.rev=(x.rev||0)+1};
+// only 0-9 and a-f, which Google accepts as an event id
+function newId(){return'ca2'+[...crypto.getRandomValues(new Uint8Array(12))].map(b=>b.toString(16).padStart(2,'0')).join('')}
 let data=load();
 
 // ---------- dates (plain calendar days, so time zones can't move them) ----------
@@ -94,7 +104,7 @@ const clock=t=>{if(!t)return'';const[h,m]=t.split(':').map(Number);return((h+11)
 const when=e=>e.allDay?'All day':clock(e.start)+(e.end?' - '+clock(e.end):'');
 function occurs(e,day){
   if(day<e.date)return false;
-  if(e.repeat===0)return day===e.date;
+  if(e.repeat===0)return day<=(e.last||e.date);
   if(e.repeat===1)return true;
   if(e.repeat===2)return at(day).getUTCDay()===at(e.date).getUTCDay();
   if(e.repeat===3)return day.slice(8)===e.date.slice(8);
@@ -159,10 +169,10 @@ function calendar(page){
 
 function chores(page){
   page.append(el('button',{type:'button',class:'go',style:'width:100%',onclick:()=>editChore(null)},'+ Add chore'));
-  const list=data.chores.filter(shown).sort((a,b)=>a.done-b.done||(a.day||'9').localeCompare(b.day||'9'));
+  const list=data.chores.filter(c=>!c.cleared&&shown(c)).sort((a,b)=>a.done-b.done||(a.day||'9').localeCompare(b.day||'9'));
   if(!list.length)page.append(el('p',{class:'muted'},'No chores yet.'));
   for(const c of list){
-    const tick=btn(c.done?'✓':'',()=>{c.done=!c.done;save()},'tick'+(c.done?' done':''));
+    const tick=btn(c.done?'✓':'',()=>{c.done=!c.done;changed(c);commit()},'tick'+(c.done?' done':''));
     tick.setAttribute('aria-label',(c.done?'Uncheck ':'Check off ')+c.title);
     const late=c.day&&!c.done&&c.day<todayIso();
     page.append(el('div',{class:'card row'},tick,
@@ -171,20 +181,21 @@ function chores(page){
         c.day&&el('div',{class:late?'warn':'muted'},nice(c.day)+(late?' (overdue)':'')),
         bubbles(c.who))));
   }
-  if(list.some(c=>c.done))page.append(el('p',{},btn('Clear finished',()=>{data.chores=data.chores.filter(c=>!(c.done&&shown(c)));save()},'plain')));
+  if(list.some(c=>c.done))page.append(el('p',{},btn('Clear finished',()=>{for(const c of list)if(c.done)c.cleared=true;data.chores=data.chores.filter(c=>!(c.cleared&&!data.google.on));save()},'plain')));
 }
 
 function render(){
   paint();
   const page=document.getElementById('page');
-  const open=data.chores.filter(c=>!c.done&&shown(c)).length;
+  const open=data.chores.filter(c=>!c.done&&!c.cleared&&shown(c)).length;
   const tabBtn=(label,i)=>btn(label,()=>{tab=i;render()},tab===i?'on':'');
   page.replaceChildren(
     el('div',{class:'head'},el('small',{},'HOME CALENDAR'),el('h1',{},'Together, today.'),
-      el('div',{class:'row tools'},btn('🎨 Theme',themes),btn('💾 Backup',backup)),
+      el('div',{class:'row tools'},btn('🔄 Sync',syncMenu),btn('🎨 Theme',themes),btn('💾 Backup',backup)),
       el('div',{class:'row tabs'},tabBtn('📅  Calendar',0),tabBtn('✅  Tasks'+(open?'  '+open:''),1))),
     el('div',{class:'chips'},[['','Everyone'],...data.names.map(n=>[n,'● '+n])].map(([v,l])=>btn(l,()=>{filter=v;render()},filter===v?'go':'')),btn('✎ Edit family',family)));
   if(saveFailed)page.append(el('div',{class:'card warn'},'This browser is not saving. Turn off Private Browsing, or your changes will be lost when you close the page.'));
+  if(data.google.on&&status)page.append(el('div',{class:'muted'+(trouble?' warn':''),onclick:syncMenu},status));
   tab?chores(page):calendar(page);
 }
 
@@ -214,13 +225,27 @@ function editEvent(old){
   const done=()=>{
     if(!date.value){error.textContent='Choose a date.';return}
     if(!all.checked&&!start.value){error.textContent='Choose a start time, or tick All day.';return}
-    if(!all.checked&&end.value&&end.value<=start.value){error.textContent='The end time needs to be after the start.';return}
-    const next={id:old?old.id:newId(),title:title.value.trim()||'Event',date:date.value,allDay:all.checked,start:start.value,end:end.value,repeat:Number(rep.value),who:who.value(),place:place.value.trim(),notes:notes.value.trim()};
-    if(old)data.events[data.events.indexOf(old)]=next;else data.events.push(next);
-    picked=next.date;month=picked.slice(0,7);box.close();save();
+    if(!all.checked&&!(old&&old.last)&&end.value&&end.value<=start.value){error.textContent='The end time needs to be after the start.';return}
+    const now=old&&data.events.find(x=>x.id===old.id);
+    const span=old&&old.last?Math.round((at(old.last)-at(old.date))/864e5):0;
+    const next={id:now?now.id:newId(),gid:now?now.gid:'',etag:now?now.etag:'',series:now?now.series:'',last:span?add(date.value,span):'',dirty:true,rev:now?now.rev+1:0,title:title.value.trim()||'Event',date:date.value,allDay:all.checked,start:start.value,end:end.value,repeat:Number(rep.value),who:who.value(),place:place.value.trim(),notes:notes.value.trim()};
+    if(now)data.events[data.events.indexOf(now)]=next;else data.events.push(next);
+    picked=next.date;month=picked.slice(0,7);box.close();commit();
   };
-  const remove=()=>{if(confirm('Delete "'+old.title+'"?'+(old.repeat?' Every repeat of it will be deleted.':''))){data.events=data.events.filter(x=>x!==old);box.close();save()}};
-  show(old?'Edit event':'New event',field('What is happening?',title),field('Date',date),el('label',{},all,'All day'),times,field('Repeat',rep),who.node,who.row,field('Location (optional)',place),field('Notes (optional)',notes),error,
+  const remove=()=>{
+    const now=data.events.find(x=>x.id===old.id);
+    if(!now){box.close();return}
+    if(now.series&&confirm('This repeats. Delete ALL the repeats?\n\nOK = all of them\nCancel = choose just this one')){
+      data.gone.push(now.series);data.events=data.events.filter(x=>x.series!==now.series);
+    }else{
+      if(!confirm('Delete "'+now.title+'"'+(now.series?' on this day only':'')+'?'+(now.repeat?' Every repeat of it will be deleted.':'')))return;
+      if(now.gid)data.gone.push(now.gid);
+      data.events=data.events.filter(x=>x!==now);
+    }
+    box.close();commit();
+  };
+  const synced=old&&old.gid;
+  show(old?'Edit event':'New event',field('What is happening?',title),field('Date',date),el('label',{},all,'All day'),times,synced?el('p',{class:'muted'},old.series?'This repeats. Changes here apply to this day only.':''):field('Repeat',rep),who.node,who.row,field('Location (optional)',place),field('Notes (optional)',notes),error,
     actions(old&&btn('Delete',remove,'red'),btn('Cancel',()=>box.close()),btn('Save',done,'go')));
 }
 
@@ -229,11 +254,12 @@ function editChore(old){
   const title=input('text',c.title),day=input('date',c.day),who=whoPicker(c.who),error=el('p',{class:'warn'});
   const done=()=>{
     if(!title.value.trim()){error.textContent='Give the chore a name.';return}
-    const next={id:old?old.id:newId(),title:title.value.trim(),day:day.value,who:who.value(),done:c.done};
-    if(old)data.chores[data.chores.indexOf(old)]=next;else data.chores.push(next);
-    box.close();save();
+    const now=old&&data.chores.find(x=>x.id===old.id);
+    const next={id:now?now.id:newId(),gid:now?now.gid:'',dirty:true,rev:now?now.rev+1:0,cleared:false,title:title.value.trim(),day:day.value,who:who.value(),done:c.done};
+    if(now)data.chores[data.chores.indexOf(now)]=next;else data.chores.push(next);
+    box.close();commit();
   };
-  const remove=()=>{if(confirm('Delete "'+old.title+'"?')){data.chores=data.chores.filter(x=>x!==old);box.close();save()}};
+  const remove=()=>{if(confirm('Delete "'+old.title+'"?')){const now=data.chores.find(x=>x.id===old.id);if(now&&now.gid)data.goneTasks.push(now.gid);data.chores=data.chores.filter(x=>x!==now);box.close();commit()}};
   show(old?'Edit chore':'New chore',field('Chore',title),field('Day (optional)',day),who.node,who.row,error,
     actions(old&&btn('Delete',remove,'red'),btn('Cancel',()=>box.close()),btn('Save',done,'go')));
 }
@@ -241,13 +267,13 @@ function editChore(old){
 function family(){
   const clean=n=>(n||'').replace(/,/g,' ').trim().slice(0,30);
   const free=(n,old)=>{if(n!==old&&(data.names.includes(n)||n.toLowerCase()==='everyone')){alert('That name is already used.');return false}return true};
-  const swap=(from,to)=>{for(const x of[...data.events,...data.chores])x.who=x.who.map(n=>n===from?to:n).filter(Boolean);if(filter===from)filter=to};
+  const swap=(from,to)=>{for(const x of[...data.events,...data.chores])if(x.who.includes(from)){x.who=x.who.map(n=>n===from?to:n).filter(Boolean);changed(x)}if(filter===from)filter=to};
   const name=input('text','');
   const addOne=()=>{const n=clean(name.value);if(n&&free(n)){data.names.push(n);save();family()}};
   show('Family',
     data.names.map(n=>el('div',{class:'row',style:'margin-top:8px'},el('b',{class:'grow'},n),
-      btn('Rename',()=>{const to=clean(prompt('New name',n));if(to&&to!==n&&free(to,n)){data.names[data.names.indexOf(n)]=to;swap(n,to);save();family()}}),
-      btn('Remove',()=>{if(confirm('Remove '+n+'? Anything that was only theirs goes to Everyone.')){data.names=data.names.filter(x=>x!==n);swap(n,'');save();family()}},'red'))),
+      btn('Rename',()=>{const to=clean(prompt('New name',n));if(to&&to!==n&&free(to,n)){data.names[data.names.indexOf(n)]=to;swap(n,to);commit();family()}}),
+      btn('Remove',()=>{if(confirm('Remove '+n+'? Anything that was only theirs goes to Everyone.')){data.names=data.names.filter(x=>x!==n);swap(n,'');commit();family()}},'red'))),
     field('Add a family member',name),actions(btn('Add',addOne,'go'),btn('Done',()=>box.close())));
 }
 
@@ -262,16 +288,17 @@ function backup(){
     try{got=tidy(JSON.parse(await file.files[0].text()))}catch(e){}
     if(!got){alert('That is not a Calandex backup.');return}
     if(!confirm('Replace everything here with the backup ('+got.events.length+' events, '+got.chores.length+' chores)?'))return;
-    data=got;filter='';box.close();save();
+    got.gone=[];got.goneTasks=[];got.google=data.google;data=got;filter='';box.close();commit();
   };
   const download=()=>{const a=el('a',{href:URL.createObjectURL(new Blob([JSON.stringify(data)],{type:'application/json'})),download:'calandex-backup-'+todayIso()+'.json'});a.click()};
-  show('Backup',el('p',{class:'muted'},'Your calendar is stored only in this browser on this device. Save a backup now and then.'),
+  show('Backup',el('p',{class:'muted'},'This device keeps its own copy of your calendar. Save a backup now and then.'),
     el('p',{},btn('Save a backup file',download,'go')),field('Restore from a backup file',file),actions(btn('Done',()=>box.close())));
 }
 
 render();
+if(data.google.on)sync();
 // redraw when the day changes while the app was in the background
-document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!box.open){data=load();render()}});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!box.open&&!syncing){data=load();render();if(data.google.on)sync()}});
 if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
 if(navigator.storage&&navigator.storage.persist)navigator.storage.persist().catch(()=>{});
 </script>

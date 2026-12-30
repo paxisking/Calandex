@@ -1,6 +1,6 @@
 // Get the newest copy when online; fall back to the saved one when offline.
-const CACHE='calandex-1';
-const FILES=['./','index.html','manifest.webmanifest','icon-180.png','icon-512.png'];
+const CACHE='calandex-2';
+const FILES=['./','index.html','sync.js','manifest.webmanifest','icon-180.png','icon-512.png'];
 self.addEventListener('install',e=>{self.skipWaiting();e.waitUntil(caches.open(CACHE).then(c=>c.addAll(FILES)))});
 self.addEventListener('activate',e=>e.waitUntil(self.clients.claim()));
 self.addEventListener('fetch',e=>{
